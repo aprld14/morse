@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <title>Chat Morse en direct ⚡</title>
+  <style>
+    body {
+      background-color: white;
+      color: black;
+      font-family: 'Courier New', monospace;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+      margin: 0;
+      text-align: center;
+    }
+    #morse, #text {
+      font-size: 3rem;
+      margin: 10px;
+    }
+    #morse { color: #0070f3; }
+    #text { color: #000; }
+    #status { color: #666; margin-top: 10px; }
+  </style>
+</head>
+<body>
+  <h1>Chat Morse en direct ⚡</h1>
+  <p><small>Barre espace = Morse, Alt = espace, ← = supprimer, C = tout effacer</small></p>
+
+  <div id="morse"></div>
+  <div id="text"></div>
+  <div id="status">Connecté</div>
+
+  <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+  <script>
+    const socket = io();
+    const morseDiv = document.getElementById("morse");
+    const textDiv = document.getElementById("text");
+    const status = document.getElementById("status");
+
+    const morseMap = {
+      '.-': 'A','-...':'B','-.-.':'C','-..':'D','.':'E','..-.':'F','--.':'G','....':'H','..':'I','.---':'J',
+      '-.-':'K','.-..':'L','--':'M','-.':'N','---':'O','.--.':'P','--.-':'Q','.-.':'R','...':'S','-':'T',
+      '..-':'U','...-':'V','.--':'W','-..-':'X','-.--':'Y','--..':'Z',
+      '-----':'0','.----':'1','..---':'2','...--':'3','....-':'4','.....':'5','-....':'6','--...':'7','---..':'8','----.':'9'
+    };
+
+    let pressStart = 0;
+    let currentLetter = '';
+    let lastReleaseTime = 0;
+    const shortPress = 80;
+    const letterPause = 300;
+
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    let oscillator = null;
+    let gainNode = null;
+
+    function startTone() {
+      oscillator = audioCtx.createOscillator();
+      gainNode = audioCtx.createGain();
+      oscillator.type = 'sine';
+      oscillator.frequency.setValueAtTime(700, audioCtx.currentTime);
+      gainNode.gain.setValueAtTime(0.25, audioCtx.currentTime);
+      oscillator.connect(gainNode);
+      gainNode.connect(audioCtx.destination);
+      oscillator.start();
+    }
+
+    function stopTone() {
+      if (!oscillator || !gainNode) return;
+      gainNode.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.015);
+      oscillator.stop(audioCtx.currentTime + 0.02);
+      oscillator.disconnect();
+      gainNode.disconnect();
+      oscillator = null;
+      gainNode = null;
+    }
+
+    document.addEventListener("keydown", (e) => {
+      if (e.code === "Space" && pressStart === 0) {
+        e.preventDefault();
+        pressStart = Date.now();
+        startTone();
+      }
+      if (e.code === "Backspace") {
+        e.preventDefault();
+        textDiv.textContent = textDiv.textContent.slice(0, -1);
+        socket.emit("morse", { action: "delete" });
+      }
+      if (e.code === "AltLeft" || e.code === "AltRight") {
+        e.preventDefault();
+        textDiv.textContent += " ";
+        socket.emit("morse", { action: "space" });
+      }
+      if (e.code === "KeyC") {
+        e.preventDefault();
+        textDiv.textContent = "";
+        morseDiv.textContent = "";
+        currentLetter = "";
+        socket.emit("morse", { action: "clear" });
+      }
+    });
+
+    document.addEventListener("keyup", (e) => {
+      if (e.code === "Space") {
+        e.preventDefault();
+        stopTone();
+        const duration = Date.now() - pressStart;
+        pressStart = 0;
+        const symbol = duration < shortPress ? '.' : '-';
+        currentLetter += symbol;
+        morseDiv.textContent = currentLetter;
+        lastReleaseTime = Date.now();
+      }
+    });
+
+    setInterval(() => {
+      if (currentLetter && Date.now() - lastReleaseTime > letterPause) {
+        const letter = morseMap[currentLetter] || '?';
+        textDiv.textContent += letter;
+        socket.emit("morse", { action: "letter", value: letter });
+        currentLetter = '';
+        morseDiv.textContent = '';
+      }
+    }, 50);
+
+    // 🔄 Réception des messages Morse des autres navigateurs
+    socket.on("morse", (data) => {
+      if (data.action === "letter") textDiv.textContent += data.value;
+      if (data.action === "space")  textDiv.textContent += " ";
+      if (data.action === "delete") textDiv.textContent = textDiv.textContent.slice(0, -1);
+      if (data.action === "clear")  { textDiv.textContent = ''; morseDiv.textContent = ''; }
+    });
+
+    socket.on("connect", () => status.textContent = "Connecté ✅");
+    socket.on("disconnect", () => status.textContent = "Déconnecté ⚠️");
+  </script>
+</body>
+</html>
